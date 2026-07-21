@@ -1,0 +1,19 @@
+target/
+*.class
+*.log
+
+# IDE
+.idea/
+*.iml
+*.iws
+*.ipr
+.vscode/
+.settings/
+.project
+.classpath
+
+# OS
+.DS_Store
+
+# Maven wrapper (keep mvnw scripts, ignore downloaded distributions)
+.mvn/wrapper/maven-wrapper.jar
