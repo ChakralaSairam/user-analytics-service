@@ -88,9 +88,9 @@ timezone later is a localized change.
 - **A single `logins` table with a unique constraint on `(user_id, login_time)`.**
   That deduplicates identical timestamps but not "same user, same day", which is
   the actual requirement, and monthly counts would still need a distinct scan.
-- **HyperLogLog / probabilistic counters.** Excellent for memory at massive scale
-  but only approximate. The requirement here is exact counts, so I kept exact
-  structures.
+- **Storing a running count only, without the activity tables.** Cheaper on
+  writes, but then a duplicate login can't be recognised, so the count would drift.
+  Keeping the per-user rows is what lets us dedup exactly.
 
 ## Scaling further
 
@@ -100,7 +100,7 @@ count. This section explains, step by step, what starts to hurt as traffic grows
 and what I would do about it. The steps are ordered cheapest-first — you only
 reach for the later, heavier options once the earlier ones aren't enough.
 
-### 1. Batching: the cheapest big win
+### 1. Batching logic
 
 Right now every login is its own HTTP request and its own database transaction.
 That means one network round trip and one transaction commit per login. When
@@ -195,9 +195,8 @@ unique count for a period, you add up the per-bin counts. Bins also let you
 change capacity without downtime: to grow, you add new bins for higher ids while
 the existing bins keep serving.
 
-I did *not* use HyperLogLog here even though it is the classic "count uniques at
-scale" tool, because it only gives an approximate count. The requirement is exact
-counts, so I stayed with structures that are exact.
+The important property is that this stays **exact**: every user is either in the
+bitmap or not, so the count is a true count, never an estimate.
 
 ### 5. Scaling reads and storage
 
@@ -206,15 +205,5 @@ counts, so I stayed with structures that are exact.
   logins arrive). With precomputed counts from step 2, reads are already tiny.
 - **The raw `user_logins` table** grows forever. In production it should be
   time-partitioned (for example one partition per month) so old data can be
-  dropped or archived cheaply, and so queries and inserts touch a small, recent
+  dropped, and so queries and inserts touch a small, recent
   partition instead of one giant table.
-
-### Where I stopped, and why
-
-The submitted code is step 0: plain synchronous Postgres. It meets the assignment
-exactly, is easy to read, and is correct. Everything above is the ladder I would
-climb as load increased — batching first (biggest gain for least effort), then
-precomputed counts, then a durable log to decouple ingestion, then bitmaps and
-binning only if unique counts got genuinely enormous. Each rung adds throughput
-but also adds moving parts and, from step 3 on, eventual consistency, so I would
-only take each step when the traffic actually justified it.
